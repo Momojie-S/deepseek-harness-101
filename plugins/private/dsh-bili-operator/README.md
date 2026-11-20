@@ -9,7 +9,7 @@ DSH 插件：B站账号运营——在指定 workspace 提供单一 `bili` 工�
 ## 环境要求
 
 - DSH `>= 0.2.0-rc.2`（已验证至 `0.2.2-rc.5`）
-- [bili-cli](https://github.com/kukemc/bili-cli)（PyPI 包名 `bili-agent`）>= 1.3.0 已安装且可执行；`bili mcp serve` 不需要——插件直接逐次调用 CLI
+- [bili-cli](https://github.com/kukemc/bili-cli)（PyPI 包名 `bili-agent`）>= 1.4.0 已安装且可执行；`bili mcp serve` 不需要——插件直接逐次调用 CLI
 - B站登录凭据建议放在专用目录（凭据隔离，见 docs/design/overview.md）
 
 ## 用法
@@ -29,7 +29,7 @@ DSH 插件：B站账号运营——在指定 workspace 提供单一 `bili` 工�
 | `out_file` | 完整结果写入该文件，返回路径与摘要——长输出（video watch、schema）不占上下文 |
 | `max_chars` | 返回长度上限（默认 8000），超出截断 |
 
-写操作审查覆盖六类：发表评论、回复评论、发送私信、发布动态（恒审）；投稿视频、设置私信自动回复（各受独立开关控制，默认开）。审查判官只收「判据 + 草稿 + context」，无会话上下文；拦截时返回 `blocked: true` 与理由；审查失败/超时/正文提取不出一律拦截（fail-close）。每次判定写入 `~/.dsh/bili-operator/audit.jsonl`。
+写操作审查覆盖八类：发表评论、回复评论、发送私信、发布动态（恒审）；投稿视频、设置私信自动回复（各受独立开关控制，默认开）；专栏草稿、编辑已发布专栏（正文组合提取：标题 + 正文文件/内联）。审查判官只收「判据 + 草稿 + context」，无会话上下文；拦截时返回 `blocked: true` 与理由；审查失败/超时/正文提取不出一律拦截（fail-close）。每次判定写入 `~/.dsh/bili-operator/audit.jsonl`。
 
 **配套 skill（渐进披露）**：插件自带 `skills/bili-operator/`（改写自上游 bili-cli 的 skill，结构与说明手法保留，调用形态适配单一入口；MIT），启动时自动 junction 到运营 workspace 的 `.agents/skills/bili-operator`——命令知识、常用流程表、错误码与安全约定都在 skill 里按需加载，不占常驻上下文；用户全局 skills 根不受影响。上游 skill 更新后按同一套替换规则重套（去 CLI 化 + 调用形态改写），diff 可 review。
 

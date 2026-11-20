@@ -113,7 +113,7 @@ export class ScopedTools {
 
     const bili = defineTool({
       name: 'bili',
-      description: 'B站操作入口。args 传操作与参数的数组，如 ["feed","inbox"]、["video","watch","BV…"]；发评论、回复评论、发私信、发动态、投稿等发布类操作的正文用 text 传，这类操作发送前会经合规审查，不合格会返回失败；输出较长时用 out_file 落盘再读。',
+      description: 'B站操作入口。args 传操作与参数的数组，如 ["feed","inbox"]、["video","watch","BV…"]；发评论、回复评论、发私信、发动态、投稿、写专栏等发布类操作的正文用 text 传，这类操作发送前会经合规审查，不合格会返回失败；输出较长时用 out_file 落盘再读。',
       parameters: {
         args: { type: 'array', items: { type: 'string' }, required: true, description: 'B站操作与参数，按顺序排列，如 ["feed","inbox"]、["comment","reply","BV…","rpid","--root","…"]（收件箱条目里的 reply_with 就是现成的参数序列）' },
         text: { type: 'string', description: '发布类操作的正文。发送前会审查这段文字；发布评论/回复/私信/动态时正文从这里传' },

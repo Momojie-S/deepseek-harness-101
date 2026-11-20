@@ -31,6 +31,9 @@ export interface WriteSpec {
   readonly bodyPosition?: number
   /** Flag whose value (a file path) carries the body. */
   readonly fileFlag?: string
+  /** Per-spec short-flag aliases overriding the global table
+   *  (e.g. article uses `-t` for `--title`, not `--type`). */
+  readonly shortAliases?: Readonly<Record<string, string>>
 }
 
 const COMMENT_VALUE_FLAGS = ['--type', '--file', '--at'] as const
@@ -43,8 +46,8 @@ const SHORT_FLAG_ALIASES: Readonly<Record<string, string>> = {
   '-i': '--image',
 }
 
-const normalizeFlags = (tokens: readonly string[]): string[] =>
-  tokens.map((token) => SHORT_FLAG_ALIASES[token] ?? token)
+const normalizeFlags = (tokens: readonly string[], spec?: WriteSpec): string[] =>
+  tokens.map((token) => spec?.shortAliases?.[token] ?? SHORT_FLAG_ALIASES[token] ?? token)
 
 /** Content-publishing commands, longest prefix first (dm autoreply vs dm send). */
 export const WRITE_SPECS: readonly WriteSpec[] = [
@@ -94,6 +97,25 @@ export const WRITE_SPECS: readonly WriteSpec[] = [
     boolFlags: [],
     bodyPosition: 0,
     fileFlag: '--file',
+  },
+  // article: `draft` is the only body entry point (publish takes just a draft
+  // id — the body lives server-side, so the gate must sit on draft), and
+  // `update` edits a published article in place. Metadata-only updates
+  // (cover, no text flags) pass through: nothing textual is published.
+  // `publish` itself stays off the table by design — see docs/design/maintenance.md.
+  {
+    prefix: ['article', 'draft'],
+    kind: '新建/更新专栏草稿',
+    valueFlags: ['--title', '--file', '--content', '--category', '--cover', '--ai-client', '--ai-model', '--ai-agent', '--cvid'],
+    boolFlags: ['--original', '--reprint', '--ai', '--no-ai'],
+    shortAliases: { '-t': '--title' },
+  },
+  {
+    prefix: ['article', 'update'],
+    kind: '编辑已发布专栏',
+    valueFlags: ['--title', '--file', '--content', '--cover', '--ai-client', '--ai-model', '--ai-agent'],
+    boolFlags: ['--ai', '--no-ai'],
+    shortAliases: { '-t': '--title' },
   },
 ]
 
@@ -209,6 +231,23 @@ const composeUploadDraft = async (
   return parts.join('\n')
 }
 
+/** Compose the article draft/update body: title + content (--file wins over --content). */
+const composeArticleDraft = async (
+  rest: readonly string[],
+  readFile: (path: string) => Promise<string>,
+): Promise<string | undefined> => {
+  const title = flagValue(rest, '--title')
+  const file = flagValue(rest, '--file')
+  const content = flagValue(rest, '--content')
+  let body = content
+  if (file !== undefined && file !== '-') body = await readFile(file)
+  if (title === undefined && body === undefined) return undefined
+  const parts: string[] = []
+  if (title !== undefined) parts.push(`标题：${title}`)
+  if (body !== undefined && body !== '') parts.push(`正文：${body}`)
+  return parts.join('\n')
+}
+
 /**
  * Resolve the outgoing body and the final exec args for one write match.
  * `text` (the tool argument) wins over any in-args body; a positional body
@@ -220,7 +259,7 @@ export const resolveDraft = async (
   readFile: (path: string) => Promise<string>,
 ): Promise<DraftResolution> => {
   const { spec } = match
-  const rest = normalizeFlags(match.rest)
+  const rest = normalizeFlags(match.rest, spec)
 
   // dynamic posts: fold the vote (title + options) into the draft — it publishes too
   const decorateDynamic = (draft: string): string => {
@@ -263,6 +302,19 @@ export const resolveDraft = async (
     const draft = await composeUploadDraft(rest, readFile)
     if (draft === undefined) {
       return { ok: false, reason: '投稿缺少可审查的文字内容（--title / --desc / --desc-file / --dynamic 均为空）。' }
+    }
+    return { ok: true, plan: { draft, execRest: [...rest], viaStdin: false } }
+  }
+
+  // article draft/update: composed body (title + content/file); an update
+  // touching no text flags is a metadata-only edit — pass through
+  if (spec.prefix[0] === 'article') {
+    const draft = await composeArticleDraft(rest, readFile)
+    if (draft === undefined) {
+      if (spec.prefix[1] === 'draft') {
+        return { ok: false, reason: '草稿缺少可审查的文字内容（--title / --content / --file 均为空）。' }
+      }
+      return { ok: true, plan: { draft: '（仅修改封面/元数据，无正文变更）', execRest: [...rest], viaStdin: false } }
     }
     return { ok: true, plan: { draft, execRest: [...rest], viaStdin: false } }
   }

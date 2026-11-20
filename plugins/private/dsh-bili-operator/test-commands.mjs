@@ -242,5 +242,54 @@ at('upload with --staff/--season/--reserve/--topic passes the table', async () =
   assert.ok(r.plan.draft.includes('标题：标题'))
 })
 
+// ---- v1.4.0: article group ----
+
+at('article publish (draft id only) stays off the write table', () => {
+  assert.equal(matchWriteCommand(['article', 'publish', '123']), undefined)
+})
+
+at('article draft composes title + file body', async () => {
+  const m = matchWriteCommand(['article', 'draft', '--title', '标题', '--file', 'body.html', '--category', '34'])
+  assert.ok(m !== undefined)
+  const r = await resolveDraft(m, '', async (p) => `<p>正文:${p}</p>`)
+  assert.ok(r.ok)
+  assert.equal(m.spec.kind, '新建/更新专栏草稿')
+  assert.ok(r.plan.draft.includes('标题：标题'))
+  assert.ok(r.plan.draft.includes('<p>正文:body.html</p>'))
+  assert.equal(r.plan.viaStdin, false)
+})
+
+at('article draft -t is --title (per-spec alias), not --type', async () => {
+  const m = matchWriteCommand(['article', 'draft', '-t', '我的专栏', '--content', '正文'])
+  assert.ok(m !== undefined)
+  const r = await resolveDraft(m, '', noFile)
+  assert.ok(r.ok)
+  assert.ok(r.plan.draft.includes('标题：我的专栏'))
+})
+
+at('article draft without any text fails closed', async () => {
+  const m = matchWriteCommand(['article', 'draft', '--category', '34'])
+  assert.ok(m !== undefined)
+  const r = await resolveDraft(m, '', noFile)
+  assert.equal(r.ok, false)
+})
+
+at('article update with cover only passes as metadata edit', async () => {
+  const m = matchWriteCommand(['article', 'update', '678', '--cover', 'c.jpg'])
+  assert.ok(m !== undefined)
+  const r = await resolveDraft(m, '', noFile)
+  assert.ok(r.ok)
+  assert.ok(r.plan.draft.includes('仅修改封面'))
+})
+
+at('article update composes title + content', async () => {
+  const m = matchWriteCommand(['article', 'update', '678', '-t', '新标题', '--content', '新正文'])
+  assert.ok(m !== undefined)
+  const r = await resolveDraft(m, '', noFile)
+  assert.ok(r.ok)
+  assert.ok(r.plan.draft.includes('标题：新标题'))
+  assert.ok(r.plan.draft.includes('正文：新正文'))
+})
+
 console.log(failed === 0 ? `\nall ${total} tests passed` : `\n${failed}/${total} tests FAILED`)
 process.exit(failed === 0 ? 0 : 1)

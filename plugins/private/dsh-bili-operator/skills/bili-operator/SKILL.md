@@ -47,10 +47,13 @@ bili(args=["auth","status"])   # 已登录 → 继续；not_logged_in → 走下
 | 看评论里的图片 | `comment list` 的 `images` 给出地址，`bili(args=["comment","images","<url>"])` 存到本地再看 |
 | 点赞 / 收藏 / 三连 | `bili(args=["video","like","<BV>"])`、`bili(args=["video","fav","<BV>"])`、`bili(args=["video","triple","<BV>"])`（先 `video relation` 看是否已操作过） |
 | 私信 | `bili(args=["dm","list","--unread"])`、`bili(args=["dm","read","<UID>"])`、`bili(args=["dm","send","<UID|owner>"], text="内容")` |
-| 实时收私信、陪人聊天 | `bili(args=["dm","watch","--backlog"])`（先吐出积压的未读，再每来一条新私信输出一行 JSON；网络断了会自己重试补齐，不用重启）；`--max-events 1` 等下一条再退出、`--for 30m` 限时，别无限挂着；回复前先 `dm read <UID>` 看上下文 |
+| 实时收私信、陪人聊天 | `bili(args=["dm","watch","--backlog"])`（先吐出积压的未读，再每来一条新私信输出一行 JSON；网络断了会自己重试补齐，不用重启）；`--max-events 1` 等下一条再退出、`--for 30m` 限时，别无限挂着；回复前先 `dm read <UID>` 看上下文；发图用 `bili(args=["dm","send","<UID>","--image","a.png"], text="文字")` |
 | 发动态（图文、@ 人） | `bili(args=["dynamic","post","--image","a.png","--at","昵称"], text="内容")` |
 | 发投票动态 / 看结果 | `bili(args=["dynamic","post","--vote","下期","--option","A","--option","B"], text="下期做什么？")`；`bili(args=["dynamic","vote","<vote_id>"])` |
 | 合集 | `bili(args=["season","list"])` / `["season","create",…]` / `["season","add","<合集ID>","<BV…>"]` / `["season","remove",…]` / `["season","delete",…]` |
+| 写专栏（长文） | `bili(args=["article","drafts"])` 列草稿（建过但忘了 cvid 时找回）、`bili(args=["article","articles"])` 列已发布；`bili(args=["article","draft","--title","…","--file","body.html","--category","34"])` → `bili(args=["article","publish","<cvid>"])`；配图用 `article image` 或 `article embed`；**`draft` 返回的是草稿 ID，`publish` 之后会变成另一个 cvid**（专栏正文是 HTML，可用的标签和坑见 [references/workflows.md](references/workflows.md) 第 8 节） |
+| 专栏的限流与坑 | `article` 桶 30 秒间隔 + 每小时 10 次（存草稿走 `article_draft` 桶）；编辑器只保留 `p span br h1 figure img figcaption a strong blockquote ul ol li`，**代码块要渲染成图片，分割线 `<hr>` 也会丢** |
+| 等专栏过审 | `bili(args=["article","watch","<cvid>"])` 轮询作者侧 `state`（-2 审核中 / 0 已发布 / 2 未通过；`1` 待审核会继续等），不用等私信 |
 | 私信自动回复（B 站自带，需 1000 粉） | `bili(args=["dm","autoreply","show"])`；改之前必须先给用户看 `--dry-run` 并得到同意 |
 | 投稿 | `bili(args=["upload","video","a.mp4","--title","…","--tag","…"])`（默认带“含AI生成内容”声明；`--schedule` 定时、联合投稿等参数见 schema） |
 | 改已投稿件的标题 / 简介 / 标签 / 封面 | `bili(args=["upload","edit","<BV>","--title","…"])`（会重新审核，先给用户看 `--dry-run`） |
