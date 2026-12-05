@@ -20,8 +20,9 @@
 
 | 插件 | 路径 | 作用 |
 |------|------|------|
-| @momojie-s/dsh-momoyu-mem | `plugins/private/dsh-momoyu-mem` | 莫莫的记忆：把 momoyu-mem MCP server（MomoYu/tools/momoyu-mem，Python stdio）桥接为原生工具全局注册（全 workspace 会话可用），支持逐工具「全局/仅 workspace」分组与设置页（记忆库目录/uv 路径/分组）；懒启动常驻子进程 + 崩溃自愈 |
 | @momojie-s/dsh-bili-operator | `plugins/private/dsh-bili-operator` | B站账号运营：全局面板工作台（侧边栏入口 + 面板内 tab，官方 SegmentedTabs）承载设置与运营操作，单一 `bili` 工具入口（args 数组传操作，六类发布命令识别表强制审查 + out_file 落盘）+ 配套 bili-operator skill（改写自上游 bili-cli skill，junction 挂运营 workspace）+ 定时拉取收件箱 + 运营会话自动拉起；账号环境钉死本机，2026-11-13 从 submodule 迁入 private，GitHub 远程仓 Momojie-S/dsh-bili-operator 留作历史存档（至 ee53c3c） |
+
+（`@momojie-s/dsh-momoyu-mem` 已于 2026-12-06 退役并删除源码：日常记忆与人格改由 MomoYu-Soul 常驻服务（MCP，`http://127.0.0.1:21011/mcp/agent`）承担，源码可在本仓 git 历史里查到。）
 
 （`plugins/` 根下的 dsh-wechat-pad 同为私有未建远程仓，是否迁入 `private/` 另行安排。）
 
