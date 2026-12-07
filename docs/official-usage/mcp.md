@@ -1,8 +1,12 @@
 # MCP 配置（官方 dsh-mcp-client）
 
+> **本机现状（2026-12-27）**：全局与项目级 MCP 已统一由自研 `@momojie-s/dsh-workspace-mcp`（≥0.6.0）管理——全局配置在 `~/.dsh/mcp.servers.yml`（字段 schema 与项目级一致），**patch 里的官方 dsh-mcp-client 实例已全部退役**。本篇保留官方 patch 机制说明作背景参考（机制在官方发行版中仍存在）；日常操作看 `plugins/dsh-workspace-mcp/` 的 README 与 `docs/design/`。
+>
+> 官方 client 的已知盲区（streamable-http server 重启后的会话失效不自愈）正是当年做 workspace-mcp 调用内自愈（ADR-0009）的动机，也最终促成了这次接管。
+
 > 本篇只讲 **DSH 官方** `@deepseek-ai/dsh-mcp-client` 插件的全局/profile 级配置。每个外部 MCP server = 一个插件实例，配在 patch YAML 里，HMR 热生效。
 >
-> **项目级 MCP**（每个 workspace 自己的 `.dsh/mcp.servers.yml`，自研 `@momojie-s/dsh-workspace-mcp` 插件）的用法、配置、与全局同名遮蔽规则，见该插件仓 README：`plugins/dsh-workspace-mcp/`。
+> ~~项目级 MCP（每个 workspace 自己的 `.dsh/mcp.servers.yml`，自研插件）见该插件仓 README~~ → **2026-12-27 起两级统一**：项目级 `.dsh/mcp.servers.yml` + 全局 `~/.dsh/mcp.servers.yml` 都由 workspace-mcp 加载，同一 schema；同名遮蔽规则（项目整 server 让位全局）、自愈能力等见插件仓 README 与 `docs/design/`（ADR-0011/0012）。
 
 ## 配置文件（patch YAML，不是 JSON）
 
@@ -75,4 +79,4 @@ dsh web --dump-config 2>&1 | Select-String 'mcp-|not a group'
 
 ---
 
-项目级 `workspace-mcp` 插件（自研）移植了同一套 supervisor 且补齐了上述盲区（重启/会话失效类调用失败在**同一次调用内自动重试**，模型无感知），与全局 MCP 的同名遮蔽规则、headless 挂载法等见插件仓 README 与其 docs/design/。
+项目级 `workspace-mcp` 插件（自研）移植了同一套 supervisor 且补齐了上述盲区（重启/会话失效类调用失败在**同一次调用内自动重试**，模型无感知）。**≥0.6.0（2026-12-27）起它进一步接管全局层**：`~/.dsh/mcp.servers.yml` 声明全局 server（字段与本篇官方 schema 一致），插件加载即连接、常驻不回收，本机不再挂官方实例；同名遮蔽、resources 支持、迁移记录见插件仓 README 与其 docs/design/（ADR-0011/0012/0013）。
