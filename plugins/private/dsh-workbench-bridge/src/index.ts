@@ -1,16 +1,21 @@
 /**
  * 工作台桥接（DSH 侧）。
  *
- * 职责只有三件：
+ * 职责有四件：
  *   1. 把本进程内每个活会话的忙闲状态上报给中枢（agent/created、agent/status、心跳）
  *   2. 监听 agent/request-error，把 429 / 额度类失败落成一条中断台账
  *   3. 长轮询中枢拿指令，用 agent.followup() 把「额度恢复了」或「轮到你了」投进会话
+ *   4. 给每个会话注册五个 workbench_* 工具（绑定该会话自己的 id），内部转发中枢 /api/tool；
+ *      并在系统提示词里补上「用桌面前先登记」的使用规矩
+ *
+ * 为什么工具由插件提供而不是会话直连中枢的 MCP：中枢的 MCP 地址是静态的，带不了会话 id，
+ * 中枢只能靠「此刻唯一在跑的会话」猜调用者——两个会话同时在跑就认错。插件注册的工具天然
+ * 绑定调用者自己的 agent.id，中枢不再需要猜。工具层只是转发：全部业务判断仍在中枢。
  *
  * 为什么这些必须做成 DSH 进程内插件：`agent.followup()` 是进程内对象方法，
  * 外部服务拿不到；DSH 的冷会话也必须由宿主进程 `agents.resume()` 唤醒。
- * 因此本插件是「中枢的眼睛和手」，不含业务判断。
  *
- * 插件必须 fail-open：中枢不可达时静默降级，绝不影响会话正常工作。
+ * 插件必须 fail-open：中枢不可达时工具返回一句说明、上报静默降级，绝不影响会话正常工作。
  *
  * @module @momojie-s/dsh-workbench-bridge
  */
@@ -20,8 +25,11 @@ import type {} from '@deepseek-ai/cordis-plugin-timer' // side-effect: ctx.timer
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent' // side-effect: agent 事件与 status 类型
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ParameterPropertySpec } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt' // side-effect: ctx.systemPrompt 类型
 import z from '@deepseek-ai/schemastery'
 
 /**
@@ -38,8 +46,9 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 export const name = 'dsh-workbench-bridge'
-// agents：枚举活会话 + 唤醒；timer：心跳与轮询节奏
-export const inject = ['agents', 'timer']
+// agents：枚举活会话 + 唤醒；timer：心跳与轮询节奏；
+// tools：给每个会话注册作用域工具；systemPrompt：补「用桌面前先登记」的使用规矩
+export const inject = ['agents', 'timer', 'tools', 'systemPrompt']
 
 export interface Config {
   /** 中枢服务地址（默认 http://127.0.0.1:21012）。 */
@@ -50,6 +59,8 @@ export interface Config {
   pollHoldMs?: number
   /** 429 且无 Retry-After 时的兜底窗口（毫秒，默认 5 小时）。 */
   defaultQuotaWindowMs?: number
+  /** 工具转发中枢的单次超时（毫秒，默认 5000）。 */
+  toolTimeoutMs?: number
   /** 总开关（默认 true）。 */
   enabled?: boolean
 }
@@ -59,6 +70,7 @@ export const Config: z<Config> = z.object({
   heartbeatMs: z.number().min(1000).default(20_000),
   pollHoldMs: z.number().min(1000).default(25_000),
   defaultQuotaWindowMs: z.number().min(60_000).default(18_000_000),
+  toolTimeoutMs: z.number().min(1000).default(5_000),
   enabled: z.boolean().default(true),
 }) as unknown as z<Config>
 
@@ -88,6 +100,78 @@ interface Instruction {
   meta: Record<string, string | number | null>
 }
 
+// ---- 会话工具：名字与参数必须与中枢 /api/tool 的五个工具一致 ----
+//
+// 名字不能改：中枢下发的通知正文里直接写着「调用 workbench_status」「调用 workbench_release」。
+// 参数声明用 dsh-tools 的逐属性写法（编译成隐式对象根，会话 id 由插件在转发时带上，
+// 所以模型参数里刻意没有 session_id —— 见 callHubTool）。
+
+interface ToolSpec {
+  readonly name: string
+  readonly description: string
+  readonly parameters: Record<string, ParameterPropertySpec>
+}
+
+const TOOL_SPECS: readonly ToolSpec[] = [
+  {
+    name: 'workbench_status',
+    description:
+      '查看本机统一工作台的当前状态：所有 DSH/ZCode 会话的忙闲、桌面占用者、排队顺序、额度中断台账。' +
+      '在需要知道「现在有没有别的会话在用电脑」「谁在等我」时调用。',
+    parameters: {},
+  },
+  {
+    name: 'workbench_claim_desktop',
+    description:
+      '登记「我接下来要用电脑桌面」（鼠标键盘、前台窗口、游戏画面、需要独占的浏览器操作）。' +
+      '成功返回持有状态；若已被别的会话占用，返回占用者和排队情况，你可以选择排队或稍后再来。' +
+      '这是软锁：不会强制阻止别的会话，但大家应当先登记再动桌面。',
+    parameters: {
+      note: { type: 'string', description: '说明要做什么，便于别人判断要等多久。可省略。' },
+    },
+  },
+  {
+    name: 'workbench_release',
+    description:
+      '释放「桌面占用」。用完桌面后调用，工作台会自动把名额放给排队中的下一位。' +
+      '如果你不释放，超过 60 秒没有心跳后会被自动收回。',
+    parameters: {},
+  },
+  {
+    name: 'workbench_queue',
+    description: '登记排队等桌面。桌面空出来后，工作台会通知你。',
+    parameters: {
+      note: { type: 'string', description: '说明要做什么。可省略。' },
+    },
+  },
+  {
+    name: 'workbench_cancel',
+    description: '取消自己的排队请求。',
+    parameters: {},
+  },
+]
+
+/** 工具统一返回值：text 原样来自中枢，模型看到的就是中枢的答复。 */
+interface ToolCallOutcome {
+  ok: boolean
+  text: string
+}
+
+const TOOL_OUTPUT = {
+  schema: {
+    type: 'object',
+    properties: {
+      ok: { type: 'boolean', required: true },
+      text: { type: 'string', required: true },
+    },
+    additionalProperties: false,
+  },
+  render: (_args: unknown, value: unknown): ContentBlock[] => {
+    const text = (value as { text?: unknown }).text
+    return [{ type: 'text', text: typeof text === 'string' ? text : '' }]
+  },
+} as const
+
 export function apply(ctx: Context, config: Config): void {
   if (config.enabled === false) return
 
@@ -95,6 +179,7 @@ export function apply(ctx: Context, config: Config): void {
   const heartbeatMs = config.heartbeatMs ?? 20_000
   const pollHoldMs = config.pollHoldMs ?? 25_000
   const defaultQuotaWindowMs = config.defaultQuotaWindowMs ?? 18_000_000
+  const toolTimeoutMs = config.toolTimeoutMs ?? 5_000
 
   /** 每个活会话最近一次上报的状态；心跳复用。 */
   const status = new Map<SessionId, 'idle' | 'running' | 'blocked_quota'>()
@@ -102,6 +187,8 @@ export function apply(ctx: Context, config: Config): void {
   const interruption = new Map<SessionId, NonNullable<SessionSnapshot['interruption']>>()
   /** 正在跑的轮询（每会话一个）。 */
   const polling = new Set<SessionId>()
+  /** 每个会话已挂上的工具清理函数（键是 String(agent.id)；插件卸载时统一跑；会话自己 dispose 时也会清）。 */
+  const toolCleanups = new Map<string, () => void>()
   /** 插件卸载时中断所有在途请求（否则 dispose 要等长轮询自己超时）。 */
   const lifecycle = new AbortController()
   let stopping = false
@@ -234,12 +321,132 @@ export function apply(ctx: Context, config: Config): void {
       ctx.timer.setTimeout(resolve, ms)
     })
 
+  // ---- 会话工具：转发中枢 /api/tool ----
+
+  /**
+   * 转发一次工具调用。会话身份在这里带上（agent.id），模型永远不用传 session_id。
+   * 任何失败都转成模型看得懂的一句话，绝不抛——工具抛错会打断回合。
+   */
+  const callHubTool = async (
+    sessionId: string,
+    tool: string,
+    rawArgs: unknown,
+    turnSignal: AbortSignal | undefined,
+  ): Promise<ToolCallOutcome> => {
+    const args =
+      rawArgs !== null && typeof rawArgs === 'object' && Object.keys(rawArgs).length > 0
+        ? (rawArgs as Record<string, unknown>)
+        : undefined
+    try {
+      const res = await fetch(`${endpoint}/api/tool`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          host: 'dsh',
+          sessionId,
+          tool,
+          ...(args === undefined ? {} : { arguments: args }),
+        }),
+        signal: AbortSignal.any([
+          lifecycle.signal,
+          ...(turnSignal !== undefined ? [turnSignal] : []),
+          AbortSignal.timeout(toolTimeoutMs),
+        ]),
+      })
+      if (res.status === 400) {
+        // 请求体不合约定：把中枢的原话带回去，方便排障
+        const raw = await res.text()
+        return { ok: false, text: raw.length > 0 ? raw : '工作台拒了这次请求（HTTP 400，请求体不合约定）。' }
+      }
+      if (!res.ok) {
+        return { ok: false, text: `工作台返回了异常状态（HTTP ${res.status}），这次没有执行成功。` }
+      }
+      const body = (await res.json()) as { ok?: unknown; text?: unknown; error?: unknown }
+      if (body.ok === true && typeof body.text === 'string') {
+        return { ok: true, text: body.text }
+      }
+      if (body.ok === false) {
+        return {
+          ok: false,
+          text:
+            typeof body.error === 'string' && body.error.length > 0
+              ? body.error
+              : '工作台报告这次调用失败，但没有给出原因。',
+        }
+      }
+      return { ok: false, text: '工作台返回了无法识别的响应，这次没有执行成功。' }
+    } catch (error) {
+      if (lifecycle.signal.aborted) return { ok: false, text: '工作台桥接插件正在卸载，这次没有执行。' }
+      log(`工具 ${tool} 调用失败（session=${sessionId}）: ${error instanceof Error ? error.message : String(error)}`)
+      return {
+        ok: false,
+        text: '工作台不在线，这次没有登记成功。可以稍后再试；在它恢复之前，先别开始需要独占桌面的操作。',
+      }
+    }
+  }
+
+  /** 在一个 agent 作用域里挂上五个工具；返回清理函数。 */
+  const registerSessionTools = (agent: Agent): (() => void) | null => {
+    const disposers: Array<() => void> = []
+    for (const spec of TOOL_SPECS) {
+      try {
+        const dispose = agent.ctx.tools.register(
+          defineTool({
+            name: spec.name,
+            description: spec.description,
+            parameters: spec.parameters,
+            output: TOOL_OUTPUT,
+            // 纯转发 HTTP POST，本地无共享状态；中枢自己处理并发与去重
+            isConcurrencySafe: () => true,
+            execute: (rawArgs, exec) => callHubTool(String(agent.id), spec.name, rawArgs, exec?.signal),
+          }),
+        )
+        disposers.push(dispose)
+      } catch (error) {
+        // 同名工具已在（热加载竞速等）：不致命，记一笔继续
+        warn(`注册工具 ${spec.name} 失败（session=${String(agent.id)}）: ${String(error)}`)
+      }
+    }
+    if (disposers.length === 0) return null
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch {
+          /* 已被作用域收走，忽略 */
+        }
+      }
+    }
+  }
+
+  /**
+   * 给一个会话挂工具（幂等）。清理函数同时挂在 agent 自己的作用域上：
+   * 会话 dispose 时工具随作用域收走；插件卸载时由根 effect 统一跑一遍兜底。
+   */
+  const attachSessionTools = (agent: Agent): void => {
+    const key = String(agent.id)
+    if (stopping || toolCleanups.has(key)) return
+    let wrapper: () => void = () => {}
+    const cleanup = agent.ctx.effect(() => {
+      const disposeTools = registerSessionTools(agent)
+      return async () => {
+        disposeTools?.()
+        if (toolCleanups.get(key) === wrapper) toolCleanups.delete(key)
+      }
+    }, 'workbench-bridge.tools()')
+    wrapper = () => {
+      void Promise.resolve(cleanup()).catch(() => {})
+    }
+    toolCleanups.set(key, wrapper)
+  }
+
   // ---- 会话生命周期 ----
 
   ctx.on('agent/created', ({ agent }) => {
     status.set(agent.id, agent.status === 'running' ? 'running' : 'idle')
     void report(agent)
     void pollLoop(agent.id)
+    attachSessionTools(agent)
     return undefined
   })
 
@@ -306,16 +513,35 @@ export function apply(ctx: Context, config: Config): void {
   const heartbeatTimer = setInterval(heartbeat, heartbeatMs)
   heartbeatTimer.unref?.()
 
-  // 启动时给已有会话补一次状态（插件热加载/重启后的存量会话）
+  // 启动时给已有会话补状态 + 补工具（插件热加载/重启后的存量会话）
   for (const agent of ctx.agents.list()) {
     status.set(agent.id, agent.status === 'running' ? 'running' : 'idle')
     void report(agent)
     void pollLoop(agent.id)
+    attachSessionTools(agent)
   }
 
-  ctx.effect(() => () => {
+  // ---- 系统提示词：使用规矩（撤掉 MCP 直连后，随 MCP instructions 进来的那段话没有了） ----
+
+  ctx.systemPrompt.section({
+    name: 'tool:workbench',
+    order: 116.8,
+    // 与 schedspawn 同款守卫：会话里看不到工具时给空串，空段不会出现在渲染结果里
+    text: (context) =>
+      ctx.tools.get('workbench_status', context.scope) === undefined
+        ? ''
+        : [
+            '本机有统一工作台。动手用电脑桌面前，先用 workbench_claim_desktop 登记；桌面被占用时可以 workbench_queue 排队；用完 workbench_release 释放。想看全局状态用 workbench_status。',
+            '这五个 workbench_* 工具由本会话的桥接插件提供，调用时不需要传会话身份，插件会自动带上。',
+          ].join('\n'),
+  })
+
+  ctx.effect(() => async () => {
     stopping = true
     lifecycle.abort()
     clearInterval(heartbeatTimer)
+    const cleanups = [...toolCleanups.values()]
+    toolCleanups.clear()
+    await Promise.allSettled(cleanups.map((cleanup) => Promise.resolve(cleanup())))
   })
 }

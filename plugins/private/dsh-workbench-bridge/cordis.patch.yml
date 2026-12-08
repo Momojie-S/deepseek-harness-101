@@ -8,4 +8,5 @@
         heartbeatMs: 20000        # 会话状态心跳间隔
         pollHoldMs: 25000         # 长轮询挂起时长（与中枢 POLL_HOLD_MS 对齐）
         defaultQuotaWindowMs: 18000000  # 429 无 Retry-After 时按 5 小时窗口兜底（毫秒）
+        toolTimeoutMs: 5000       # 工具转发中枢 /api/tool 的单次超时（毫秒）
         enabled: true
