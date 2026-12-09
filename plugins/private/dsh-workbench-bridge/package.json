@@ -1,6 +1,6 @@
 {
   "name": "@momojie-s/dsh-workbench-bridge",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "DSH 插件：把本机 DSH 会话的忙闲状态与额度中断上报给统一工作台（agent-workbench），给每个会话提供绑定自身身份的 workbench_* 工具（内部转发中枢 /api/tool），并在额度恢复或轮到排队时用 followup 唤醒会话。本机专用，不发布。",
   "type": "module",
   "private": true,

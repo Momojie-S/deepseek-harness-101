@@ -93,7 +93,14 @@ interface SessionSnapshot {
 
 /** 中枢下发的一条指令（字段与中枢 types.ts 对齐）。 */
 interface Instruction {
-  kind: 'quota_resumed' | 'queue_granted' | 'occupancy_stolen'
+  // 与中枢 types.ts 的 InstructionKind 对齐（2026-12-09 起多了占用到期提醒与一条龙预约提前通知）。
+  // 投递逻辑只看 message，不按 kind 分支——新类型天然透传，这里声明是为了类型准确。
+  kind:
+    | 'quota_resumed'
+    | 'queue_granted'
+    | 'occupancy_stolen'
+    | 'occupancy_expiring'
+    | 'reservation_soon'
   host: string
   sessionId: string
   message: string
@@ -560,6 +567,8 @@ export function apply(ctx: Context, config: Config): void {
         : [
             '本机有统一工作台。动手用电脑桌面前，先用 workbench_claim_desktop 登记；桌面被占用时可以 workbench_queue 排队；用完 workbench_release 释放。想看全局状态用 workbench_status。',
             '这五个 workbench_* 工具由本会话的桥接插件提供，调用时不需要传会话身份，插件会自动带上。',
+            '工具回话末尾的「（下个交还点）…」表示一条龙（固定预约的实机让路时段）什么时候要接管实机；接近交还点时不要再开始需要鼠标键盘或游戏画面的新操作。',
+            '收到工作台的「占用时间到了」或「提前交还实机」类通知，必须立刻照做：手上这一步做完就停手并调用 workbench_release，不要等被强制收回。',
           ].join('\n'),
   })
 

@@ -22,6 +22,9 @@
   `occupancy_expiring` 提醒；45 分钟内不延长也不释放，占用自动收回、放行队首。同一会话再登记一次就是延长、重新计时。
 - 排队也能报预计用多久（`workbench_queue` 的 `minutes`，默认 30，最长 240）：排到时按这个数给占用时长，
   还在排队时再调一次排队可以改。
+- 工具回话末尾会带「（下个交还点）…」——一条龙（固定预约的实机让路时段）什么时候要接管实机；接近交还点
+  中枢会先投 `reservation_soon` 提前通知（30、10 分钟各一次），占用到点投 `occupancy_expiring`，被一条龙
+  抢占投 `occupancy_stolen`。这些通知由插件原样投进会话，措辞是中枢定的，模型照做即可。
 - 占着桌面的会话被归档、删除或进程退出时，插件在 `agent/disposed` 里调中枢的 `POST /api/session-gone`，占用立刻结束。
 - 撞上 429 / 额度类失败时落一条中断台账（恢复时刻取 `providerRetryAfterMs`，没有则按 5 小时窗口兜底）。
 - 中枢到点下发 `quota_resumed`（额度恢复）或 `queue_granted`（轮到占用桌面）时，插件调用 `agent.followup()`
@@ -71,4 +74,6 @@ node test-bridge.mjs     # 冒烟：假 Context + 假中枢，13 项全绿（五
 排队第 1 位；甲释放后乙被唤醒，乙的会话上下文里出现「轮到你了」通知原文并正确释放自动到手的占用。
 真机验收（2026-12-09，0.2.2 minutes 参数）：热装载后新会话能看到 claim/queue 的 `minutes` 参数；
 `workbench_claim_desktop` 带 `minutes: 5` 返回「预计用 5 分钟…到点会提醒你」，随后立即释放。
+真机验收（2026-12-09 晚，0.2.3 一条龙优先）：热装载后新会话系统提示词含交还点与提前交还要求；
+`workbench_status` 回话末尾带「（下个交还点）…」一段（中枢拼装，插件透传）。
 设计取舍与事件契约见 [docs/design/overview.md](docs/design/overview.md)。

@@ -81,6 +81,17 @@
   占用自动收回、放行队首。宽限定 45 分钟是因为 `followup` 排下一轮，提醒未必当轮送达。
 - 心跳照续但只证明会话进程活着，不再决定占用何时结束；会话消失走 `session-gone` 立即结束（见事件契约）。
 
+### 一条龙优先的通知与回话（2026-12-09 晚；细节见正典 §19）
+
+- 中枢的指令类型共五种：`quota_resumed / queue_granted / occupancy_stolen / occupancy_expiring / reservation_soon`。
+  插件的投递逻辑只看 `message`、不按 kind 分支，新类型天然透传（`Instruction.kind` 联合已对齐中枢）。
+- `reservation_soon`（一条龙窗口前 30、10 分钟各一次，按「预约名@开始时刻」去重）与 `occupancy_stolen`
+  （计划任务抢占）的措辞是中枢写死的严格版，插件原样投递、不加工。
+- 所有工具回话末尾由中枢拼「（下个交还点）…」（一条龙真在跑 / 刚到点在启动 / 今天没登记，三种说法），
+  插件透传；接近接管时那段还带「不要再开始新的占实机操作」的硬提醒。
+- 计划任务（`host: 'task'`）的占用是 `pinned`：到期不收回、只记提醒，只有心跳断了或它自己释放才让位。
+  会话侧不感知这个差异，`workbench_status` 回话里看得到。
+
 ## 生命周期清理
 
 用 `ctx.effect(() => () => { stopping = true; lifecycle.abort(); clearInterval(heartbeatTimer) })`，
@@ -91,8 +102,9 @@
 `node test-bridge.mjs` 十三个用例：created 上报字段完整 + 五工具注册幂等（claim/queue 的 `minutes` 声明核对）、
 status running、429+Retry-After 的 `reset_at` 与 `resetSource`、无 Retry-After 的 5 小时兜底、400 类失败不计入、
 五工具逐个转发 `/api/tool`（请求体形状、`minutes` 原样进请求体、文本透传、render）、`ok:false`/HTTP 400 透传、
-中枢不在线返回说明且不抛、系统提示词段落（可见时有规矩/不可见时空串）、`quota_resumed` 投进活会话（来源标记
-`workbench`/`notice`）、冷会话被 `resume` 后收到 followup、fail-open、卸载后停轮询且工具定义随清理消失。
+中枢不在线返回说明且不抛、系统提示词段落（可见时有规矩含一条龙交还点要求/不可见时空串）、`quota_resumed` 投进
+活会话（来源标记 `workbench`/`notice`）、`occupancy_expiring`/`reservation_soon` 新通知类型原样透传、
+冷会话被 `resume` 后收到 followup、fail-open、卸载后停轮询且工具定义随清理消失。
 
 真机已验（2026-12-08，撤 MCP 条目后复测）：两个会话并发——甲占用成功且看板占用者=甲的会话 id；乙 claim
 被拒并点名甲、排队第 1 位；甲释放后乙被唤醒，乙的会话投影缓存里出现「轮到你了」通知原文并正确释放

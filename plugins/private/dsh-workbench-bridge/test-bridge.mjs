@@ -10,12 +10,13 @@
  *   6. 会话工具注册：五个 workbench_*（claim/queue 带 minutes 声明），幂等（重复 created 不重复注册）
  *   7. 工具逐个转发 /api/tool：请求体带 host/sessionId/tool/arguments，minutes 原样进请求体，文本透传，render 输出 text
  *   8. ok:false → error 原样返回；HTTP 400 → 响应原样返回
- *   9. 中枢不在线 → 「工作台不在线」说明，不抛错
- *   10. 系统提示词段落：工具可见时含使用规矩；不可见时空串
- *   11. 长轮询拿到 quota_resumed → followup 投进活会话（来源标记 workbench/notice）
- *   12. 冷会话（已被 dispose）拿到指令 → agents.resume 唤醒后再 followup
- *   13. fail-open：中枢不可达时不抛错、不产生未处理拒绝
- *   14. 插件卸载：停轮询、工具定义随清理消失
+ *   8. 中枢不在线 → 「工作台不在线」说明，不抛错
+ *   9. 系统提示词段落：工具可见时含使用规矩（含一条龙交还点与提前交还要求）；不可见时空串
+ *   10. 长轮询拿到 quota_resumed → followup 投进活会话（来源标记 workbench/notice）
+ *   10b. occupancy_expiring / reservation_soon 新通知类型原样透传投进会话
+ *   11. 冷会话（已被 dispose）拿到指令 → agents.resume 唤醒后再 followup
+ *   12. fail-open：中枢不可达时不抛错、不产生未处理拒绝
+ *   13. 插件卸载：停轮询、工具定义随清理消失
  *
  * 运行：node test-bridge.mjs（先 node scripts/build.mjs）
  */
@@ -431,6 +432,8 @@ console.log('✓ 8. 中枢不在线时返回「工作台不在线」且不抛错
   assert.match(visible, /workbench_release/)
   assert.match(visible, /workbench_status/)
   assert.match(visible, /不需要传会话身份/)
+  assert.match(visible, /下个交还点/, '应提示工具回话带交还点信息')
+  assert.match(visible, /立刻照做/, '应写明收到提前交还类通知要照做')
   // 工具不可见（如插件没挂上）时给空串，空段不会进渲染
   const savedGet = ctx.tools.get
   ctx.tools.get = () => undefined
@@ -461,6 +464,34 @@ await waitFor(() => followups.length >= 1, 4000, 'followup 投递')
   assert.ok(typeof f.msg.id === 'string' && f.msg.id.length > 0)
 }
 console.log('✓ 10. quota_resumed 投进活会话，来源标记 workbench/notice')
+
+// ---- 10b. 新通知类型（一条龙优先这轮加的）原样透传 ----
+{
+  const before = followups.length
+  pushInstruction({
+    kind: 'occupancy_expiring',
+    host: 'dsh',
+    sessionId: 'sess_fake1',
+    message: '工作台通知：你登记的桌面占用预计时间已到。',
+    meta: {},
+    createdAt: Date.now(),
+  })
+  await waitFor(() => followups.length > before, 4000, 'occupancy_expiring 投递')
+  assert.match(followups.at(-1).msg.content[0].text, /预计时间已到/)
+
+  const before2 = followups.length
+  pushInstruction({
+    kind: 'reservation_soon',
+    host: 'dsh',
+    sessionId: 'sess_fake1',
+    message: '工作台通知：一条龙预约时段快到了。从现在起不要再开始任何需要鼠标键盘或游戏画面的新操作；手上正在做的一步做完就停手，并调用 workbench_release 交还实机。',
+    meta: { reservation: '一条龙', startsAt: Date.now() + 600_000 },
+    createdAt: Date.now(),
+  })
+  await waitFor(() => followups.length > before2, 4000, 'reservation_soon 投递')
+  assert.match(followups.at(-1).msg.content[0].text, /交还实机/)
+}
+console.log('✓ 10b. occupancy_expiring / reservation_soon 新通知类型原样透传投进会话')
 
 // ---- 11. 冷会话：dispose 后收到指令 → resume 再 followup ----
 const cold = makeAgent('sess_cold', 'D:/code/workspace/cold')
