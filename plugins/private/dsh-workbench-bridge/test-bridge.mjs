@@ -7,8 +7,8 @@
  *   3. 429 + providerRetryAfterMs → blocked_quota，reset_source=provider-retry-after，且必须调 next()
  *   4. 429 无 Retry-After → 按 5 小时兜底窗口
  *   5. 非额度类失败不计入中断
- *   6. 会话工具注册：五个 workbench_*，幂等（重复 created 不重复注册）
- *   7. 工具逐个转发 /api/tool：请求体带 host/sessionId/tool/arguments，文本原样透传，render 输出 text
+ *   6. 会话工具注册：五个 workbench_*（claim/queue 带 minutes 声明），幂等（重复 created 不重复注册）
+ *   7. 工具逐个转发 /api/tool：请求体带 host/sessionId/tool/arguments，minutes 原样进请求体，文本透传，render 输出 text
  *   8. ok:false → error 原样返回；HTTP 400 → 响应原样返回
  *   9. 中枢不在线 → 「工作台不在线」说明，不抛错
  *   10. 系统提示词段落：工具可见时含使用规矩；不可见时空串
@@ -346,23 +346,36 @@ await sleep(200)
 assert.equal(reports.filter((r) => r.status === 'blocked_quota').length, 0, '400 不应产生中断')
 console.log('✓ 5. 非额度类失败不产生中断台账')
 
-// ---- 6. 五个工具逐个转发 /api/tool ----
+// ---- 6. 五个工具逐个转发 /api/tool，minutes 原样随 arguments 带过去 ----
 toolRequests.length = 0
 {
   // 无参工具：请求体不该有 arguments 键
   const status = await fakeAgent.__toolDefs.get('workbench_status').execute({}, execOf(fakeAgent))
   assert.equal(status.ok, true)
   assert.match(status.text, /假中枢已收到 workbench_status/)
-  // 带参工具：arguments 原样转发
+  // 带参工具：arguments 原样转发（claim 的 minutes）
   const claim = await fakeAgent.__toolDefs
     .get('workbench_claim_desktop')
-    .execute({ note: '跑一把验收' }, execOf(fakeAgent))
+    .execute({ note: '跑一把验收', minutes: 5 }, execOf(fakeAgent))
   assert.equal(claim.ok, true)
+  // 排队的 minutes 同样原样转发
+  const queue = await fakeAgent.__toolDefs
+    .get('workbench_queue')
+    .execute({ note: '排一下', minutes: 75 }, execOf(fakeAgent))
+  assert.equal(queue.ok, true)
   // render 把 text 变成模型可见内容
   const blocks = fakeAgent.__toolDefs.get('workbench_status').output.render(null, claim)
   assert.deepEqual(blocks, [{ type: 'text', text: claim.text }])
+  // 工具定义里带 minutes 参数声明（claim 与 queue）。
+  // 注意 defineTool 会把逐属性声明编译成 JSON Schema 对象根，所以路径是 parameters.properties.minutes。
+  const claimParams = fakeAgent.__toolDefs.get('workbench_claim_desktop').parameters
+  assert.equal(claimParams.properties?.minutes?.type, 'number', 'claim 应声明 minutes 参数')
+  assert.match(claimParams.properties?.minutes?.description ?? '', /45 分钟后占用会被收回/)
+  const queueParams = fakeAgent.__toolDefs.get('workbench_queue').parameters
+  assert.equal(queueParams.properties?.minutes?.type, 'number', 'queue 应声明 minutes 参数')
+  assert.match(queueParams.properties?.minutes?.description ?? '', /排到时按这个时长给你留/)
 }
-await waitFor(() => toolRequests.length >= 2, 3000, '工具请求到达')
+await waitFor(() => toolRequests.length >= 3, 3000, '工具请求到达')
 {
   assert.equal(toolRequests[0].host, 'dsh')
   assert.equal(toolRequests[0].sessionId, 'sess_fake1')
@@ -370,9 +383,12 @@ await waitFor(() => toolRequests.length >= 2, 3000, '工具请求到达')
   assert.ok(!('arguments' in toolRequests[0]), '无参调用不应带 arguments 键')
   assert.equal(toolRequests[1].sessionId, 'sess_fake1')
   assert.equal(toolRequests[1].tool, 'workbench_claim_desktop')
-  assert.deepEqual(toolRequests[1].arguments, { note: '跑一把验收' })
+  assert.deepEqual(toolRequests[1].arguments, { note: '跑一把验收', minutes: 5 }, 'claim 的 minutes 应进请求体')
+  assert.equal(toolRequests[2].sessionId, 'sess_fake1')
+  assert.equal(toolRequests[2].tool, 'workbench_queue')
+  assert.deepEqual(toolRequests[2].arguments, { note: '排一下', minutes: 75 }, 'queue 的 minutes 应进请求体')
 }
-console.log('✓ 6. 工具转发 /api/tool：身份由插件带上，文本原样透传，render 正确')
+console.log('✓ 6. 工具转发 /api/tool：身份由插件带上，minutes 原样进请求体，文本透传，render 正确')
 
 // ---- 7. ok:false 与 HTTP 400 的透传 ----
 {

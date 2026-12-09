@@ -18,6 +18,11 @@
   `workbench_release` / `workbench_queue` / `workbench_cancel`。调用时**不需要传会话身份**——插件转发中枢
   `POST /api/tool` 时自动带上调用者自己的会话 id，多个会话同时在跑也不会认错人。
 - 插件给每个会话的系统提示词补一段使用规矩（用桌面前先登记、被占可排队、用完释放），随工具一起出现、随插件卸载一起消失。
+- 登记桌面占用时要报预计用多久（`workbench_claim_desktop` 的 `minutes`，默认 30，最长 240）。到点中枢发一条
+  `occupancy_expiring` 提醒；45 分钟内不延长也不释放，占用自动收回、放行队首。同一会话再登记一次就是延长、重新计时。
+- 排队也能报预计用多久（`workbench_queue` 的 `minutes`，默认 30，最长 240）：排到时按这个数给占用时长，
+  还在排队时再调一次排队可以改。
+- 占着桌面的会话被归档、删除或进程退出时，插件在 `agent/disposed` 里调中枢的 `POST /api/session-gone`，占用立刻结束。
 - 撞上 429 / 额度类失败时落一条中断台账（恢复时刻取 `providerRetryAfterMs`，没有则按 5 小时窗口兜底）。
 - 中枢到点下发 `quota_resumed`（额度恢复）或 `queue_granted`（轮到占用桌面）时，插件调用 `agent.followup()`
   把通知投进会话；会话已经关掉的，先 `agents.resume()` 唤醒再投。
@@ -59,9 +64,11 @@ dsh plugin --profile web add 'link:D:\code\workspace\deepseek-harness-101\plugin
 
 ```powershell
 node scripts/build.mjs   # 构建（带导入闸门）
-node test-bridge.mjs     # 冒烟：假 Context + 假中枢，13 项全绿（五工具转发 / ok:false 与 400 透传 / 中枢不在线 / 提示词段落 / 冷会话唤醒 / fail-open / 卸载清理）
+node test-bridge.mjs     # 冒烟：假 Context + 假中枢，13 项全绿（五工具转发含 minutes / ok:false 与 400 透传 / 中枢不在线 / 提示词段落 / 冷会话唤醒 / fail-open / 卸载清理）
 ```
 
 真机验收（2026-12-08，撤 MCP 条目后复测）：两个会话并发——甲占用成功且看板占用者=甲的会话 id；乙 claim 被拒并点名甲、
 排队第 1 位；甲释放后乙被唤醒，乙的会话上下文里出现「轮到你了」通知原文并正确释放自动到手的占用。
+真机验收（2026-12-09，0.2.2 minutes 参数）：热装载后新会话能看到 claim/queue 的 `minutes` 参数；
+`workbench_claim_desktop` 带 `minutes: 5` 返回「预计用 5 分钟…到点会提醒你」，随后立即释放。
 设计取舍与事件契约见 [docs/design/overview.md](docs/design/overview.md)。

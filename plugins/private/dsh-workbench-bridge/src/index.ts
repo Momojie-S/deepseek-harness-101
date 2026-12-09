@@ -123,25 +123,35 @@ const TOOL_SPECS: readonly ToolSpec[] = [
   {
     name: 'workbench_claim_desktop',
     description:
-      '登记「我接下来要用电脑桌面」（鼠标键盘、前台窗口、游戏画面、需要独占的浏览器操作）。' +
-      '成功返回持有状态；若已被别的会话占用，返回占用者和排队情况，你可以选择排队或稍后再来。' +
-      '这是软锁：不会强制阻止别的会话，但大家应当先登记再动桌面。',
+      '登记「我接下来要用电脑桌面」（鼠标键盘、前台窗口、游戏画面、需要独占的浏览器操作），并报一个预计时长。' +
+      '同一会话再次调用算延长占用、重新计时。成功返回持有状态；若已被别的会话占用，返回占用者和排队情况，' +
+      '你可以选择排队或稍后再来。这是软锁：不会强制阻止别的会话，但大家应当先登记再动桌面。',
     parameters: {
       note: { type: 'string', description: '说明要做什么，便于别人判断要等多久。可省略。' },
+      minutes: {
+        type: 'number',
+        description: '预计要用多久（分钟）。到点会提醒你；不延长也不释放，45 分钟后占用会被收回。默认 30，最长 240。',
+      },
     },
   },
   {
     name: 'workbench_release',
     description:
       '释放「桌面占用」。用完桌面后调用，工作台会自动把名额放给排队中的下一位。' +
-      '如果你不释放，超过 60 秒没有心跳后会被自动收回。',
+      '如果你不释放，预计时间到了会提醒你，再宽限 45 分钟就自动收回。',
     parameters: {},
   },
   {
     name: 'workbench_queue',
-    description: '登记排队等桌面。桌面空出来后，工作台会通知你。',
+    description:
+      '登记排队等桌面。桌面空出来后，工作台会通知你，并给你留出排队时报的预计时长。' +
+      '还在排队时再调一次可以改预计时长。',
     parameters: {
       note: { type: 'string', description: '说明要做什么。可省略。' },
+      minutes: {
+        type: 'number',
+        description: '预计要用多久（分钟）。排到时按这个时长给你留；不报默认 30，最长 240。',
+      },
     },
   },
   {
@@ -440,6 +450,20 @@ export function apply(ctx: Context, config: Config): void {
     toolCleanups.set(key, wrapper)
   }
 
+  /** 会话已经不在了：请中枢把这个会话的桌面占用直接结束（不是本人调用，走单独接口）。 */
+  const releaseDesktop = async (sessionId: SessionId): Promise<void> => {
+    try {
+      await fetch(`${endpoint}/api/session-gone`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ host: 'dsh', sessionId }),
+        signal: AbortSignal.timeout(5000),
+      })
+    } catch {
+      // 中枢不在线：占用会由心跳超时兜底收回，这里静默
+    }
+  }
+
   // ---- 会话生命周期 ----
 
   ctx.on('agent/created', ({ agent }) => {
@@ -467,6 +491,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('agent/disposed', ({ agent }) => {
     status.delete(agent.id)
     interruption.delete(agent.id)
+    // 会话没了（归档、删除、进程退出）：它要是正占着桌面，让中枢立刻把占用结束掉。
+    // 上报一条 idle 不够——那只是状态，不能表达「这个会话已经不在了」。
+    void releaseDesktop(agent.id)
   })
 
   // ---- 额度失败检测 ----

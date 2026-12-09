@@ -61,16 +61,25 @@
 |---|---|---|---|
 | `agent/created` | serial，`undefined \| Promise<undefined>` | `{ agent, source, signal? }` | 登记状态、上报、起轮询、挂工具；**必须 `return undefined`** |
 | `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 更新状态并上报（额度中断期间保持 blocked 语义） |
-| `agent/disposed` | emit | `{ agent }` | 清掉本地状态与中断标记 |
+| `agent/disposed` | emit | `{ agent }` | 清本地状态；调 `POST /api/session-gone` 让中枢立刻结束它的占用（上报 idle 只是状态，表达不了「会话已经不在了」） |
 | `agent/request-error` | waterfall | `{ agent, turn, step, provider, failure, retryPolicy, signal }` | 429 / 额度类→落台账；**必须 `return next()`** |
 
 ## 工具层契约（对中枢 `POST /api/tool`）
 
 - 请求体：`{ host: 'dsh', sessionId, tool, arguments? }`；`arguments` 为空对象时整个键省略。
+  `arguments` **原样转发**——`minutes` 这类新参数由中枢侧解释，插件只保证声明与透传。
 - 成功 `200 { ok: true, text }` → `text` 原样作为工具输出（`output.render` 只做 text 透传）。
 - 失败 `200 { ok: false, error }` / `400` → 转成一句模型可读的话（见 D0a），不抛错。
 - 参数声明用 `dsh-tools` 的逐属性写法（编译成隐式**开放**对象根，与任务书里 `additionalProperties: false`
   的 JSON Schema 有一处已知偏差：模型多传的键会被原样转发、中枢忽略；五个工具名与参数语义不变）。
+
+### 占用时长规则（2026-12-09，人类老莫定；细节见正典 §18.8）
+
+- `workbench_claim_desktop` / `workbench_queue` 都带 `minutes`（数字，分钟）：默认 30，最长 240，中枢侧兜底。
+- 同一会话再登记一次 = 延长占用、重新计时，清掉已发出的到点提醒。
+- 到点中枢发 `occupancy_expiring` 提醒（经长轮询下发、`followup` 进会话）；再宽限 45 分钟不延长也不释放，
+  占用自动收回、放行队首。宽限定 45 分钟是因为 `followup` 排下一轮，提醒未必当轮送达。
+- 心跳照续但只证明会话进程活着，不再决定占用何时结束；会话消失走 `session-gone` 立即结束（见事件契约）。
 
 ## 生命周期清理
 
@@ -79,11 +88,11 @@
 
 ## 验证
 
-`node test-bridge.mjs` 十三个用例：created 上报字段完整 + 五工具注册幂等、status running、429+Retry-After 的
-`reset_at` 与 `resetSource`、无 Retry-After 的 5 小时兜底、400 类失败不计入、五工具逐个转发 `/api/tool`
-（请求体形状、文本透传、render）、`ok:false`/HTTP 400 透传、中枢不在线返回说明且不抛、系统提示词段落
-（可见时有规矩/不可见时空串）、`quota_resumed` 投进活会话（来源标记 `workbench`/`notice`）、冷会话被
-`resume` 后收到 followup、fail-open、卸载后停轮询且工具定义随清理消失。
+`node test-bridge.mjs` 十三个用例：created 上报字段完整 + 五工具注册幂等（claim/queue 的 `minutes` 声明核对）、
+status running、429+Retry-After 的 `reset_at` 与 `resetSource`、无 Retry-After 的 5 小时兜底、400 类失败不计入、
+五工具逐个转发 `/api/tool`（请求体形状、`minutes` 原样进请求体、文本透传、render）、`ok:false`/HTTP 400 透传、
+中枢不在线返回说明且不抛、系统提示词段落（可见时有规矩/不可见时空串）、`quota_resumed` 投进活会话（来源标记
+`workbench`/`notice`）、冷会话被 `resume` 后收到 followup、fail-open、卸载后停轮询且工具定义随清理消失。
 
 真机已验（2026-12-08，撤 MCP 条目后复测）：两个会话并发——甲占用成功且看板占用者=甲的会话 id；乙 claim
 被拒并点名甲、排队第 1 位；甲释放后乙被唤醒，乙的会话投影缓存里出现「轮到你了」通知原文并正确释放
