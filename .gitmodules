@@ -32,3 +32,9 @@
 [submodule "plugins/private/dsh-bili-operator"]
 	path = plugins/private/dsh-bili-operator
 	url = https://github.com/Momojie-S/dsh-bili-operator.git
+[submodule "plugins/dsh-wechat-pad"]
+	path = plugins/dsh-wechat-pad
+	url = https://github.com/Momojie-S/dsh-wechat-pad.git
+[submodule "plugins/private/dsh-qqbot"]
+	path = plugins/private/dsh-qqbot
+	url = https://github.com/Momojie-S/dsh-qqbot.git

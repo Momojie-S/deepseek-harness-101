@@ -24,7 +24,7 @@ deepseek-harness-101/
 
 ## 2. 插件开发规范
 
-每个插件是独立 git 仓库（git submodule 挂载到 `plugins/` 下）。**私有插件同样必须是子模块（指向私有仓），不能以普通文件夹放在本公开仓里**——普通文件夹会随外层推送把源码一起公开（2026-12-09 教训，dsh-workbench-bridge 因此迁仓）。**在插件目录内的 git 操作直接执行，不经过本仓**；本仓只记录 submodule 指针。各插件的作用、用法见其目录内的 README 和 `docs/design/`。
+每个插件是独立 git 仓库（git submodule 挂载到 `plugins/` 下）。**私有插件同样必须是子模块（指向私有仓），不能以普通文件夹放在本公开仓里**——普通文件夹会随外层推送把源码一起公开（2026-12-10 教训，dsh-workbench-bridge 因此迁仓）。**在插件目录内的 git 操作直接执行，不经过本仓**；本仓只记录 submodule 指针。各插件的作用、用法见其目录内的 README 和 `docs/design/`。
 
 ### 2.1 新增插件流程
 
