@@ -29,3 +29,6 @@
 [submodule "plugins/private/dsh-workbench-bridge"]
 	path = plugins/private/dsh-workbench-bridge
 	url = https://github.com/Momojie-S/dsh-workbench-bridge.git
+[submodule "plugins/private/dsh-bili-operator"]
+	path = plugins/private/dsh-bili-operator
+	url = https://github.com/Momojie-S/dsh-bili-operator.git
