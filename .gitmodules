@@ -26,3 +26,6 @@
 [submodule "plugins/third-party/dsh-qqbot"]
 	path = plugins/third-party/dsh-qqbot
 	url = https://github.com/tencent-connect/dsh-qqbot.git
+[submodule "plugins/private/dsh-workbench-bridge"]
+	path = plugins/private/dsh-workbench-bridge
+	url = https://github.com/Momojie-S/dsh-workbench-bridge.git
